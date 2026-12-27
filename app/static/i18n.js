@@ -14,15 +14,18 @@ const I18N = {
   supported() { return Object.keys(this.locales); },
 
   normalize(tag) {
-    const value = String(tag || "").toLowerCase();
+    const value = String(tag || "").trim().toLowerCase();
     if (value === "ja" || value.startsWith("ja-")) return "ja";
-    if (value.startsWith("zh")) return "zh-CN";
-    return "en";
+    if (value === "zh" || value.startsWith("zh-")) return "zh-CN";
+    if (value === "en" || value.startsWith("en-")) return "en";
+    return null;
   },
 
   detect() {
+    const requested = this.normalize(new URLSearchParams(location.search).get("lang"));
+    if (this.locales[requested]) return requested;
     try {
-      const saved = localStorage.getItem(this.STORAGE_KEY);
+      const saved = this.normalize(localStorage.getItem(this.STORAGE_KEY));
       if (saved && this.locales[saved]) return saved;
     } catch (_) { /* ストレージ禁止時は言語設定も保存できない */ }
     const langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "ja"];
@@ -43,6 +46,12 @@ const I18N = {
     if (!this.locales[locale] || locale === this.current) return;
     this.current = locale;
     try { localStorage.setItem(this.STORAGE_KEY, locale); } catch (_) {}
+    // URL指定で開いた場合も、再読込で切替前の言語に戻らないようにする。
+    const url = new URL(location.href);
+    if (url.searchParams.has("lang")) {
+      url.searchParams.set("lang", locale);
+      history.replaceState(history.state, "", url);
+    }
     this.syncLangAttr();
     this.applyStatic();
     document.dispatchEvent(new CustomEvent("i18nchange"));
@@ -69,16 +78,16 @@ const I18N = {
 
   // 静的HTMLの翻訳: [data-i18n]=textContent / [data-i18n-html]=innerHTML (静的マークアップ込み) /
   // [data-i18n-attr]="title:key placeholder:key" (属性)
-  applyStatic() {
-    document.querySelectorAll("[data-i18n]").forEach((el) => {
+  applyStatic(root = document) {
+    root.querySelectorAll("[data-i18n]").forEach((el) => {
       const key = el.dataset.i18n;
       if (this.has(key)) el.textContent = this.t(key);
     });
-    document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+    root.querySelectorAll("[data-i18n-html]").forEach((el) => {
       const key = el.dataset.i18nHtml;
       if (this.has(key)) el.innerHTML = this.t(key);
     });
-    document.querySelectorAll("[data-i18n-attr]").forEach((el) => {
+    root.querySelectorAll("[data-i18n-attr]").forEach((el) => {
       el.dataset.i18nAttr.split(/\s+/).forEach((pair) => {
         const [attr, key] = pair.split(":");
         if (attr && key && this.has(key)) el.setAttribute(attr, this.t(key));

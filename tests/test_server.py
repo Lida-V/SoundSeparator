@@ -107,6 +107,26 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(manifest["preview_start"], 2)
             self.assertEqual(manifest["wav_subtype"], "FLOAT")
 
+    def test_zip_language_follows_job_and_does_not_leak_between_downloads(self):
+        job_id = self.create(selected_stems='["vocals"]')["id"]
+        path = Path(self.temp.name) / job_id
+        sf.write(path / "vocals.wav", np.zeros((100, 2)), 44100)
+        server.set_job(job_id, status="done")
+        for lang, label in [("en", "Vocals"), ("ja", "ボーカル"), ("zh-CN", "人声"), ("en", "Vocals")]:
+            with self.subTest(lang=lang):
+                job = server.get_job(job_id, lang=lang)
+                self.assertEqual(job["stems"][0]["label"], label)
+                self.assertEqual(job["zip_url"], f"/api/jobs/{job_id}/download.zip?lang={lang}")
+                with zipfile.ZipFile(server.download_zip(job_id, lang=lang).path) as archive:
+                    self.assertEqual(archive.namelist(), [f"test_{label}.wav", "separation.json"])
+
+    def test_locale_precedence_and_fallback(self):
+        request = server.Request({"type": "http", "headers": [(b"accept-language", b"en-US")],
+                                  "query_string": b"lang=zh-CN"})
+        self.assertEqual(server.request_locale(request), "zh-CN")
+        self.assertEqual(server.resolve_lang("de", "de, en;q=0, zh;q=0.7"), "zh-CN")
+        self.assertEqual(server.resolve_lang(None, "fr, en;q=0"), "ja")
+
     def test_pending_job_cannot_be_downloaded(self):
         job_id = self.create()["id"]
         with self.assertRaises(HTTPException):

@@ -19,7 +19,7 @@ def normalize(tag):
         return None
     if value == "ja" or value.startswith("ja-"):
         return "ja"
-    if value.startswith("zh"):
+    if value == "zh" or value.startswith("zh-"):
         return "zh-CN"
     if value == "en" or value.startswith("en-"):
         return "en"
@@ -44,7 +44,8 @@ def _accept_language_tags(header):
                     quality = float(param[2:])
                 except ValueError:
                     pass
-        entries.append((quality, tag))
+        if 0 < quality <= 1:
+            entries.append((quality, tag))
     entries.sort(key=lambda item: -item[0])
     return [tag for _, tag in entries]
 

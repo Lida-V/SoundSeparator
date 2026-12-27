@@ -29,6 +29,20 @@ langSelect.addEventListener("change", () => I18N.setLocale(langSelect.value));
 document.addEventListener("i18nchange", () => {
   langSelect.value = I18N.current;
   renderRecentJobs();
+  // 表示だけを更新し、トラック名・選択範囲・編集履歴は維持する。
+  if (tracks.length) {
+    renderResultMetadata();
+    renderSelection();
+    updateToolbar();
+    updateZipBtn();
+    if (subsepTrack) $("ss-desc").textContent = t("panel.ss.desc", { label: subsepTrack.label });
+    if (!$("dg-result").classList.contains("hidden")) renderDialogueList(dialogueLanguage);
+  }
+  document.querySelectorAll(".batch-link a").forEach((link) => {
+    const url = new URL(link.href);
+    url.searchParams.set("lang", I18N.current);
+    link.href = url.href;
+  });
   refreshModelCatalog(); // カタログの説明文はサーバー側で ?lang= 翻訳される
   refreshModelDownloads(); // モデル管理の一覧もサーバー側で ?lang= 翻訳される
 });
@@ -171,10 +185,12 @@ function renderRuntime(runtime) {
 }
 
 async function refreshModelCatalog() {
+  const locale = I18N.current;
   try {
     const response = await fetch(`/api/models?${langParam()}`, { cache: "no-store" });
     if (!response.ok) throw new Error(t("error.catalog_fetch"));
     const catalog = await response.json();
+    if (locale !== I18N.current) return;
     if (!Array.isArray(catalog.models) || !catalog.models.length) throw new Error(t("error.no_models"));
     const mode = currentMode();
     const selected = currentModel();
@@ -184,6 +200,7 @@ async function refreshModelCatalog() {
     renderRuntime(catalog.runtime);
     $("catalog-status").textContent = "";
   } catch (error) {
+    if (locale !== I18N.current) return;
     if (!modelCatalog.models.length) {
       modelCatalog = { models: [
         { id: "bandit", label: "BandIt Plus", modes: ["dme"], description: t("catalog.bandit.desc") },
@@ -291,15 +308,18 @@ function renderModelDownloads() {
 }
 
 async function refreshModelDownloads() {
+  const locale = I18N.current;
   try {
     const response = await fetch(`/api/model-downloads?${langParam()}`, { cache: "no-store" });
     if (!response.ok) throw await responseError(response, "error.dl_fetch_status");
     const data = await response.json();
+    if (locale !== I18N.current) return;
     if (!Array.isArray(data.groups)) throw new Error(t("error.dl_bad_payload"));
     downloadGroups = data.groups;
     $("download-list-status").textContent = data.groups.length ? t("dl.hint") : t("dl.empty");
     renderModelDownloads();
   } catch (error) {
+    if (locale !== I18N.current) return;
     $("download-list-status").textContent = t("dl.fetch_failed", { error: error.message });
   }
 }
@@ -410,7 +430,7 @@ function renderRecentJobs() {
         if (!response.ok) throw new Error(t("error.recent_gone"));
         const job = await response.json();
         rememberJob(job, item.filename);
-        if (job.status === "error") throw new Error(job.message);
+        if (job.status === "error") throw new Error(jobMessage(job));
         uploadView.classList.add("hidden"); progressView.classList.remove("hidden");
         baseFilename = (item.filename || "audio").replace(/\.[^.]+$/, "");
         $("progress-filename").textContent = item.filename;
@@ -570,7 +590,7 @@ async function startBatch(files) {
     try {
       status.textContent = t("status.uploading");
       const form = jobForm(files[i], options);
-      const res = await fetch("/api/jobs", { method: "POST", body: form });
+      const res = await fetch(`/api/jobs?${langParam()}`, { method: "POST", body: form });
       if (!res.ok) throw await responseError(res, "error.upload_failed");
       const { id } = await res.json();
       rememberJob({ id, status: "queued", model_label: currentModel()?.label }, files[i].name);
@@ -642,7 +662,7 @@ async function startJob(file) {
   const form = jobForm(file, options);
 
   try {
-    const res = await fetch("/api/jobs", { method: "POST", body: form });
+    const res = await fetch(`/api/jobs?${langParam()}`, { method: "POST", body: form });
     if (!res.ok) throw await responseError(res, "error.upload_failed");
     const { id } = await res.json();
     rememberJob({ id, status: "queued", model_label: currentModel()?.label }, file.name);
@@ -791,24 +811,24 @@ function makeTrack(def, bufferOrChans) {
   el.innerHTML = `
     <div class="track-side">
       <div class="track-title">
-        <span class="track-dot" style="color:${def.color};background:${def.color}"></span>
-        <span class="track-label">${def.label}</span>
-        <span class="gain-badge" title="${t("track.gain_title")}"></span>
+        <span class="track-dot"></span>
+        <span class="track-label" data-i18n-attr="title:track.rename_title"></span>
+        <span class="gain-badge" data-i18n-attr="title:track.gain_title"></span>
       </div>
       <div class="track-controls">
-        <button class="ms-btn btn-m" title="${t("track.mute")}">M</button>
-        <button class="ms-btn btn-s" title="${t("track.solo")}">S</button>
-        <label class="exp-chk" title="${t("track.export_title")}"><input type="checkbox" class="exp-input"${def.isOriginal ? "" : " checked"}>💾</label>
-        <button class="dl-btn" title="${t("track.download_title")}">⬇</button>
-        ${def.isOriginal ? "" : `<button class="dl-btn sub-btn" title="${t("track.subsep_title")}">🔬</button>`}
-        ${def.isOriginal ? "" : `<button class="dl-btn del-btn" title="${t("track.delete_title")}">✕</button>`}
+        <button class="ms-btn btn-m" data-i18n-attr="title:track.mute">M</button>
+        <button class="ms-btn btn-s" data-i18n-attr="title:track.solo">S</button>
+        <label class="exp-chk" data-i18n-attr="title:track.export_title"><input type="checkbox" class="exp-input"${def.isOriginal ? "" : " checked"}>💾</label>
+        <button class="dl-btn" data-i18n-attr="title:track.download_title">⬇</button>
+        ${def.isOriginal ? "" : `<button class="dl-btn sub-btn" data-i18n-attr="title:track.subsep_title">🔬</button>`}
+        ${def.isOriginal ? "" : `<button class="dl-btn del-btn" data-i18n-attr="title:track.delete_title">✕</button>`}
       </div>
       <div class="track-vol">
-        <input type="range" class="vol-slider" min="-36" max="12" step="0.5" value="0" title="${t("track.vol_title")}">
-        <input type="number" class="vol-num" min="-60" max="12" step="0.5" value="0" title="${t("track.vol_num_title")}">
+        <input type="range" class="vol-slider" min="-36" max="12" step="0.5" value="0" data-i18n-attr="title:track.vol_title">
+        <input type="number" class="vol-num" min="-60" max="12" step="0.5" value="0" data-i18n-attr="title:track.vol_num_title">
         <span class="vol-unit">dB</span>
       </div>
-      <div class="track-meter" title="${t("track.meter_title")}">
+      <div class="track-meter" data-i18n-attr="title:track.meter_title">
         <div class="meter-mask"></div>
         <span class="meter-clip">●</span>
       </div>
@@ -818,6 +838,9 @@ function makeTrack(def, bufferOrChans) {
       <div class="selection-overlay hidden"></div>
       <div class="playhead" style="left:0"></div>
     </div>`;
+  I18N.applyStatic(el);
+  const dot = el.querySelector(".track-dot");
+  dot.style.color = dot.style.backgroundColor = def.color;
   tracksEl.appendChild(el);
 
   track.el = el;
@@ -859,7 +882,7 @@ function makeTrack(def, bufferOrChans) {
   // ラベルのダブルクリックでリネーム
   track.labelEl = el.querySelector(".track-label");
   track.gainBadgeEl = el.querySelector(".gain-badge");
-  track.labelEl.title = t("track.rename_title");
+  track.labelEl.textContent = def.label;
   track.labelEl.addEventListener("dblclick", () => renameTrack(track));
 
   attachSelectionHandlers(track);
@@ -1742,9 +1765,9 @@ async function doDenoise(scope, strength) {
 
   try {
     for (let i = 0; i < targets.length; i++) {
-      const t = targets[i];
-      flashInfo(t("status.denoising_track", { label: t.label, index: i + 1, total: targets.length }));
-      const wav = encodeWav(t.chans, sampleRate);
+      const track = targets[i];
+      flashInfo(t("status.denoising_track", { label: track.label, index: i + 1, total: targets.length }));
+      const wav = encodeWav(track.chans, sampleRate);
       const form = new FormData();
       form.append("file", new Blob([wav], { type: "audio/wav" }), "track.wav");
       form.append("noise_start", String(selection.start));
@@ -1762,7 +1785,7 @@ async function doDenoise(scope, strength) {
         chans.push(arr);
       }
       if (chans.length === 1) chans.push(new Float32Array(chans[0]));
-      t.chans = chans;
+      track.chans = chans;
     }
     invalidateBuffers();
     refreshAll();
@@ -1797,7 +1820,7 @@ async function applyWholeTrackServerEffect(track, effect, extraForm, errorKey) {
   form.append("file", new Blob([encodeWav(track.chans, sampleRate)], { type: "audio/wav" }), "track.wav");
   form.append("effect", effect);
   for (const [k, v] of Object.entries(extraForm)) form.append(k, v);
-  const res = await fetch("/api/effect", { method: "POST", body: form });
+  const res = await fetch(`/api/effect?${langParam()}`, { method: "POST", body: form });
   if (!res.ok) {
     throw new Error(await responseDetail(res, errorKey));
   }
@@ -1910,7 +1933,7 @@ async function applyLoudnorm() {
     form.append("file", new Blob([encodeWav(track.chans, sampleRate)], { type: "audio/wav" }), "track.wav");
     form.append("effect", "loudnorm");
     form.append("target_lufs", String(target));
-    const res = await fetch("/api/effect", { method: "POST", body: form });
+    const res = await fetch(`/api/effect?${langParam()}`, { method: "POST", body: form });
     if (!res.ok) {
       throw new Error(await responseDetail(res, "error.loudnorm_failed"));
     }
@@ -1979,7 +2002,7 @@ async function applyRepair() {
     form.append("base_freq", $("rp-humfreq").value);
 
     flashInfo(effect === "dereverb" ? t("status.dereverb_first") : t("status.processing"));
-    const res = await fetch("/api/effect", { method: "POST", body: form });
+    const res = await fetch(`/api/effect?${langParam()}`, { method: "POST", body: form });
     if (!res.ok) {
       throw new Error(await responseDetail(res, "error.repair_failed"));
     }
@@ -2022,6 +2045,7 @@ function openSubsepPanel(track) {
   } else if (track.name === "drums" || /ドラム|鼓|drum/i.test(track.label)) {
     $("ss-kind").value = "drums";
   }
+  updateSubsepNote();
   togglePanel("panel-subsep");
 }
 
@@ -2036,7 +2060,7 @@ async function runSubsep() {
     const form = new FormData();
     form.append("file", new Blob([encodeWav(src.chans, sampleRate)], { type: "audio/wav" }), "track.wav");
     form.append("kind", kind);
-    const res = await fetch("/api/subseparate", { method: "POST", body: form });
+    const res = await fetch(`/api/subseparate?${langParam()}`, { method: "POST", body: form });
     if (!res.ok) throw await responseError(res, "error.subsep_start");
     const { id } = await res.json();
 
@@ -2123,13 +2147,13 @@ async function runSpeakerStems() {
     $("sp-status").textContent = t("status.preparing_audio");
     const form = new FormData();
     form.append("file", new Blob([encodeWav(src.chans, sampleRate)], { type: "audio/wav" }), "track.wav");
-    const res = await fetch("/api/speaker-stems", { method: "POST", body: form });
+    const res = await fetch(`/api/speaker-stems?${langParam()}`, { method: "POST", body: form });
     if (!res.ok) throw await responseError(res, "error.sp_start");
     const { id } = await res.json();
     let job;
     while (true) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
-      const response = await fetch("/api/jobs/" + id);
+      const response = await fetch(`/api/jobs/${id}?${langParam()}`);
       if (!response.ok) throw await responseError(response, "error.job_fetch");
       job = await response.json();
       if (job.status === "error") throw new Error(jobMessage(job) || t("error.sp_failed"));
@@ -2231,7 +2255,7 @@ async function runMidiExport() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${baseFilename}_${track.label}.mid`;
+    a.download = trackFilename(track, "mid");
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     flashInfo(t("toast.midi_done", { label: track.label }));
@@ -2245,6 +2269,7 @@ async function runMidiExport() {
 
 // ---------- セリフ書き出し (①解析 → ②一覧で調整 → ③書き出し) ----------
 let dialogueBusy = false;
+let dialogueLanguage = null;
 let dialogueSegments = []; // 編集可能なセグメント一覧
 let dialogueTrackIdx = -1;
 let dialogueSpeakersEnabled = false;
@@ -2316,7 +2341,7 @@ async function runDialogueAnalyze() {
       diarization_model: $("dg-diarization-model").value,
       num_speakers: $("dg-spknum").value,
     });
-    const res = await fetch("/api/dialogue-export", { method: "POST", body: form });
+    const res = await fetch(`/api/dialogue-export?${langParam()}`, { method: "POST", body: form });
     if (!res.ok) throw await responseError(res, "error.analyze_start");
     const { id } = await res.json();
     const job = await pollDialogueJob(id);
@@ -2324,7 +2349,8 @@ async function runDialogueAnalyze() {
     dialogueSegments = job.segments.map((s) => ({ start: s.start, end: s.end, text: s.text, speaker: s.speaker || "" }));
     dialogueSpeakersEnabled = requestDiarize;
     dialogueTrackIdx = trackIdx;
-    renderDialogueList(job.language);
+    dialogueLanguage = job.language;
+    renderDialogueList(dialogueLanguage);
     $("dg-result").classList.remove("hidden");
     flashInfo(t("toast.dialogue_detected", { count: dialogueSegments.length }));
   } catch (err) {
@@ -2415,7 +2441,7 @@ async function runDialogueExportFiles() {
       make_tts: $("dg-tts").checked,
       mono_clips: $("dg-mono").checked,
     });
-    const res = await fetch("/api/dialogue-export", { method: "POST", body: form });
+    const res = await fetch(`/api/dialogue-export?${langParam()}`, { method: "POST", body: form });
     if (!res.ok) throw await responseError(res, "error.export_start");
     const { id } = await res.json();
     const job = await pollDialogueJob(id);
@@ -2463,14 +2489,14 @@ function updateMoveSelect() {
   const sel = $("tool-move");
   const hasSel = !!selection && activeTrackIdx >= 0 && !editorBusy;
   sel.disabled = !hasSel;
-  let html = `<option value="">${t("tool.move_target")}</option>`;
+  const options = [new Option(t("tool.move_target"), "")];
   if (hasSel) {
     tracks.forEach((track, i) => {
       if (i === activeTrackIdx || track.isOriginal) return;
-      html += `<option value="${i}">${t("tool.move_option", { label: track.label })}</option>`;
+      options.push(new Option(t("tool.move_option", { label: track.label }), String(i)));
     });
   }
-  if (sel.innerHTML !== html) sel.innerHTML = html;
+  sel.replaceChildren(...options);
 }
 
 $("tool-cut").addEventListener("click", doCut);
@@ -2560,11 +2586,16 @@ $("tool-midi").addEventListener("click", openMidiPanel);
 $("md-run").addEventListener("click", runMidiExport);
 $("md-sens").addEventListener("input", (e) => {
   const v = parseFloat(e.target.value);
-  $("md-sens-val").textContent = v < 0.4 ? t("midi.sens_high") : v > 0.6 ? t("midi.sens_low") : t("midi.sens_standard");
+  const key = v < 0.4 ? "midi.sens_high" : v > 0.6 ? "midi.sens_low" : "midi.sens_standard";
+  $("md-sens-val").dataset.i18n = key;
+  $("md-sens-val").textContent = t(key);
 });
-$("ss-kind").addEventListener("change", () => {
-  $("ss-note").textContent = t($("ss-kind").value === "drums" ? "panel.ss.note_drums" : "panel.ss.note_vocals");
-});
+function updateSubsepNote() {
+  const key = $("ss-kind").value === "drums" ? "panel.ss.note_drums" : "panel.ss.note_vocals";
+  $("ss-note").dataset.i18n = key;
+  $("ss-note").textContent = t(key);
+}
+$("ss-kind").addEventListener("change", updateSubsepNote);
 // ガイド内のボタンは data-i18n-html で再構築されるため、document 宛の委譲で拾う
 document.addEventListener("click", (e) => {
   const b = e.target.closest(".guide-open");
@@ -2708,12 +2739,18 @@ function encodeWav(chans, sr, format = "float32") {
   return new Uint8Array(buf);
 }
 
+// 表示名の区切り文字が ZIP 内のパスや Windows の禁止文字にならないようにする。
+function trackFilename(track, extension) {
+  const name = [baseFilename, track.label].join("_").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+  return name + "." + extension;
+}
+
 function downloadTrack(track) {
   const wav = encodeWav(track.chans, sampleRate, $("export-format").value);
   const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${baseFilename}_${track.label}.wav`;
+  a.download = trackFilename(track, "wav");
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
@@ -2731,7 +2768,15 @@ $("zip-btn").addEventListener("click", () => {
   if (!targets.length) return;
   if (targets.length === 1) { downloadTrack(targets[0]); return; }
   const format = $("export-format").value;
-  const files = targets.map((t) => ({ name: `${baseFilename}_${t.label}.wav`, data: encodeWav(t.chans, sampleRate, format) }));
+  // 禁止文字の置換後に同名になっても展開時に上書きされないようにする。
+  const used = new Set();
+  const files = targets.map((track) => {
+    const filename = trackFilename(track, "wav");
+    let name = filename;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = filename.slice(0, -4) + "_" + n + ".wav";
+    used.add(name.toLowerCase());
+    return { name, data: encodeWav(track.chans, sampleRate, format) };
+  });
   files.push({ name: "separation.json", data: new TextEncoder().encode(JSON.stringify({ ...currentJobMetadata, sample_rate: sampleRate, edited_duration: duration(), export_format: format, tracks: targets.map((t) => ({ name: t.name, label: t.label })) }, null, 2)) });
   const zip = makeZip(files);
   const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
@@ -2825,7 +2870,7 @@ async function loadProject(file) {
     initAudio();
 
     const buffers = await Promise.all(
-      proj.tracks.map(async (t, i) => {
+      proj.tracks.map(async (_, i) => {
         const data = entries.get(`track_${i}.wav`);
         if (!data) throw new Error(t("error.proj_track_missing", { file: `track_${i}.wav` }));
         return audioCtx.decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));

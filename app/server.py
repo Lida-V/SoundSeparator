@@ -66,6 +66,8 @@ async def localized_http_exception_handler(request, exc):
 
 def request_locale(request, lang=None):
     """?lang= を優先し、request なしの直接呼び出し (テスト等) では ja に寄せる。"""
+    if request is not None and lang is None:
+        lang = request.query_params.get("lang")
     return resolve_lang(lang, request.headers.get("accept-language") if request else None)
 
 
@@ -244,12 +246,12 @@ def require_downloaded_models(*model_ids, locale="ja"):
     from model_downloads import catalog
     from i18n import download_label
     groups = {g["id"]: g for g in catalog()}
-    missing = [download_label(groups[mid], locale) for mid in model_ids if not groups[mid]["downloaded"]]
+    missing = [groups[mid] for mid in model_ids if not groups[mid]["downloaded"]]
     if missing:
         raise LocalizedHTTPException(
             400, "error.models_missing",
-            "必要なモデルが未取得です。「AIモデルの管理」から取得してください: " + "、".join(missing),
-            {"models": missing})
+            "必要なモデルが未取得です。「AIモデルの管理」から取得してください: " + "、".join(g["label"] for g in missing),
+            {"models": [download_label(g, locale) for g in missing]})
 
 
 @app.post("/api/models/release")
@@ -355,7 +357,7 @@ def get_job(job_id: str, request: Request = None, lang: str | None = None):
             for spec in job["stem_specs"]
         ]
         job["original_url"] = f"/api/jobs/{job_id}/audio/original.wav"
-        job["zip_url"] = f"/api/jobs/{job_id}/download.zip"
+        job["zip_url"] = f"/api/jobs/{job_id}/download.zip?lang={locale}"
     elif job["status"] == "done" and job.get("kind") in ("subsep", "speaker_stems"):
         # 追加分離ジョブのステムは完了時に dict 内へ保存済み。表示名だけ差し替える
         job["stems"] = [localize_stem(spec, locale) for spec in job.get("stems", [])]
@@ -387,7 +389,8 @@ def download_zip(job_id: str, request: Request = None, lang: str | None = None):
         raise HTTPException(404)
     locale = request_locale(request, lang)
     job_dir = os.path.join(OUTPUT_DIR, job_id)
-    zip_path = os.path.join(job_dir, "stems.zip")
+    # WAV名は表示言語によって異なるため、解決済みの言語ごとに保存する。
+    zip_path = os.path.join(job_dir, f"stems-{locale}.zip")
     if not os.path.isfile(zip_path):
         base = os.path.splitext(os.path.basename((job.get("filename") or "audio").replace("\\", "/")))[0]
         base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base) or "audio"
@@ -397,7 +400,9 @@ def download_zip(job_id: str, request: Request = None, lang: str | None = None):
             for spec in job["stem_specs"]:
                 src = os.path.join(job_dir, f"{spec['name']}.wav")
                 if os.path.isfile(src):
-                    zf.write(src, f"{base}_{localize_stem(spec, locale)['label']}.wav")
+                    label = localize_stem(spec, locale)["label"]
+                    label = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", label)
+                    zf.write(src, f"{base}_{label}.wav")
             # モデル・区間・モノラル等の条件を素材と一緒に残す。
             manifest = {k: job.get(k) for k in ("filename", "mode", "model_id", "model_label",
                         "quality", "duration", "elapsed", "is_preview", "preview_start",
