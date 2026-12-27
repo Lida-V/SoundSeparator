@@ -22,12 +22,26 @@ class ServerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.output_patch = patch.object(server, "OUTPUT_DIR", self.temp.name)
         self.output_patch.start()
+        # 未取得モデルの検証は実ファイルの有無に依存するため、取得済みで固定する
+        self.catalog_patch = patch("model_downloads.catalog", return_value=[
+            {"id": "subroformer", "label": "SubRoformer Base", "downloaded": True},
+            {"id": "inworld_voice", "label": "Inworld Voice Isolator", "downloaded": True},
+            {"id": "bandit", "label": "BandIt Plus", "downloaded": True},
+            {"id": "dbs_dnr", "label": "DBS-TIGER DnR", "downloaded": True},
+            {"id": "bs_roformer", "label": "BS-RoFormer", "downloaded": True},
+            {"id": "mel_band_roformer", "label": "MelBand RoFormer", "downloaded": True},
+            {"id": "mega_53", "label": "MVSep Mega 53 v1", "downloaded": True},
+            {"id": "htdemucs_6s", "label": "HTDemucs 6ステム", "downloaded": True},
+            {"id": "cdx23", "label": "CDX23", "downloaded": True},
+        ])
+        self.catalog_patch.start()
         with server.jobs_lock:
             server.jobs.clear()
 
     def tearDown(self):
         with server.jobs_lock:
             server.jobs.clear()
+        self.catalog_patch.stop()
         self.output_patch.stop()
         self.temp.cleanup()
 
@@ -92,6 +106,26 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(manifest["selected_stems"], ["acoustic-guitar"])
             self.assertEqual(manifest["preview_start"], 2)
             self.assertEqual(manifest["wav_subtype"], "FLOAT")
+
+    def test_zip_language_follows_job_and_does_not_leak_between_downloads(self):
+        job_id = self.create(selected_stems='["vocals"]')["id"]
+        path = Path(self.temp.name) / job_id
+        sf.write(path / "vocals.wav", np.zeros((100, 2)), 44100)
+        server.set_job(job_id, status="done")
+        for lang, label in [("en", "Vocals"), ("ja", "ボーカル"), ("zh-CN", "人声"), ("en", "Vocals")]:
+            with self.subTest(lang=lang):
+                job = server.get_job(job_id, lang=lang)
+                self.assertEqual(job["stems"][0]["label"], label)
+                self.assertEqual(job["zip_url"], f"/api/jobs/{job_id}/download.zip?lang={lang}")
+                with zipfile.ZipFile(server.download_zip(job_id, lang=lang).path) as archive:
+                    self.assertEqual(archive.namelist(), [f"test_{label}.wav", "separation.json"])
+
+    def test_locale_precedence_and_fallback(self):
+        request = server.Request({"type": "http", "headers": [(b"accept-language", b"en-US")],
+                                  "query_string": b"lang=zh-CN"})
+        self.assertEqual(server.request_locale(request), "zh-CN")
+        self.assertEqual(server.resolve_lang("de", "de, en;q=0, zh;q=0.7"), "zh-CN")
+        self.assertEqual(server.resolve_lang(None, "fr, en;q=0"), "ja")
 
     def test_pending_job_cannot_be_downloaded(self):
         job_id = self.create()["id"]
